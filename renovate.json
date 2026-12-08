@@ -14,6 +14,14 @@
       "managerFilePatterns": ["/^Taskfile\\.yml$/"],
       "matchStrings": ["go install (?<depName>[^@\\s]+?)(?:/cmd/[^@\\s]+)?@(?<currentValue>v[^\\s]+)"],
       "datasourceTemplate": "go"
+    },
+    {
+      "description": "markdownlint-cli2 npx pin, which no built-in manager reads",
+      "customType": "regex",
+      "managerFilePatterns": ["/^Taskfile\\.yml$/"],
+      "matchStrings": ["markdownlint-cli2@(?<currentValue>[^\\s]+)"],
+      "depNameTemplate": "markdownlint-cli2",
+      "datasourceTemplate": "npm"
     }
   ],
   "timezone": "Europe/Riga",
