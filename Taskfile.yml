@@ -20,20 +20,7 @@ tasks:
   clean:
     desc: Clean build artifacts
     cmds:
-      - cmd: rm -rf bin/ coverage.out coverage.html gosec-report.json
-        platforms: [linux, darwin]
-      - cmd: if exist bin rmdir /s /q bin
-        platforms: [windows]
-        ignore_error: true
-      - cmd: if exist coverage.out del coverage.out
-        platforms: [windows]
-        ignore_error: true
-      - cmd: if exist coverage.html del coverage.html
-        platforms: [windows]
-        ignore_error: true
-      - cmd: if exist gosec-report.json del gosec-report.json
-        platforms: [windows]
-        ignore_error: true
+      - rm -rf bin/ coverage.out coverage.html gosec-report.json
 
   # Docker operations
   docker:build:
@@ -42,29 +29,28 @@ tasks:
       - docker build -t messaging-service .
 
   docker:run:
-    desc: Run service with docker-compose
+    desc: Run service with Docker Compose
     cmds:
-      - docker-compose up -d
+      - docker compose up -d
 
   docker:stop:
-    desc: Stop messaging-service container
+    desc: Stop the Docker Compose stack
     cmds:
-      - docker stop messaging-service
+      - docker compose stop
 
   docker:logs:
     desc: View messaging service logs
     cmds:
-      - docker-compose logs -f messaging-service
+      - docker compose logs -f worker
 
   # Development tools
   dev:install-tools:
-    desc: Install development and CI tools
+    desc: Install the CI tools at the versions the shared go-ci.yml pins
     cmds:
-      - go install github.com/golangci/golangci-lint/v2/cmd/golangci-lint@v2.11.1
-      - go install golang.org/x/vuln/cmd/govulncheck@latest
-      - go install github.com/securego/gosec/v2/cmd/gosec@latest
-      - go install golang.org/x/tools/cmd/goimports@latest
-      - go install github.com/gordonklaus/ineffassign@latest
+      - go install github.com/golangci/golangci-lint/v2/cmd/golangci-lint@v2.15.0
+      - go install golang.org/x/vuln/cmd/govulncheck@v1.10.0
+      - go install github.com/securego/gosec/v2/cmd/gosec@v2.30.0
+      - go install github.com/gordonklaus/ineffassign@v0.2.0
       - echo "All development tools installed successfully!"
 
   # Code quality
@@ -85,9 +71,13 @@ tasks:
       - go vet ./...
 
   tidy:
-    desc: Tidy and verify go.mod
+    desc: Tidy go.mod
     cmds:
       - go mod tidy
+
+  verify:
+    desc: Verify downloaded dependencies are unmodified
+    cmds:
       - go mod verify
 
   # Testing
@@ -119,19 +109,34 @@ tasks:
   lint:markdown:
     desc: Lint Markdown files
     cmds:
-      - npx markdownlint-cli2
+      - npx --yes markdownlint-cli2@latest
 
   # CI/CD
   ci:all:
-    desc: Run all CI checks (format, tidy, lint, vet, test, ineffassign, vuln, gosec, lint:markdown)
+    desc: Run all CI checks (format, tidy, vet, then ci:checks with grouped output)
+    cmds:
+      - task: dev:install-tools
+      - task: format
+      - task: tidy
+      - task: vet
+      - task --output=group ci:checks
+      - echo "All CI checks passed!"
+
+  ci:checks:
+    desc: Run the CI checks in parallel
+    deps:
+      - verify
+      - lint
+      - test
+      - ineffassign
+      - security:vuln
+      - security:scan
+      - lint:markdown
+
+  ci:fix:
+    desc: Auto-fix all fixable issues (format, tidy, lint:markdown)
     cmds:
       - task: format
       - task: tidy
-      - task: lint
-      - task: vet
-      - task: test
-      - task: ineffassign
-      - task: security:vuln
-      - task: security:scan
-      - task: lint:markdown
-      - echo "All CI checks passed!"
+      - npx --yes markdownlint-cli2@latest --fix
+      - echo "All fixable issues resolved!"

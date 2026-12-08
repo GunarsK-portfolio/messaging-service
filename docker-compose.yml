@@ -88,9 +88,6 @@ services:
       - "127.0.0.1:4566:4566"
     volumes:
       - localstack_data:/var/lib/localstack
-      - ./docker/localstack:/etc/localstack/init/ready.d:ro
-    networks:
-      - network
     healthcheck:
       test: ["CMD", "curl", "-f", "http://localhost:4566/_localstack/health"]
       interval: 10s
