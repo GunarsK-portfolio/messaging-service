@@ -19,15 +19,15 @@ email notifications via AWS SES.
 
 ## Tech Stack
 
-- **Language**: Go 1.26.5
+- **Language**: Go 1.27.4
 - **Queue**: RabbitMQ
 - **Database**: PostgreSQL (GORM)
 - **Email**: AWS SES (LocalStack for local dev)
 
 ## Prerequisites
 
-- Go 1.26+
-- Node.js 22+ and npm 11+
+- Go 1.27.4+
+- Node.js 22+ and npm 11.10+
 - PostgreSQL (or use Docker Compose)
 - RabbitMQ (or use Docker Compose)
 - LocalStack (for local SES testing)
@@ -51,7 +51,7 @@ messaging-service/
 
 ```bash
 # From infrastructure directory
-docker-compose up -d messaging-service
+docker compose up -d messaging-service
 ```
 
 ### Local Development
@@ -67,7 +67,7 @@ cp .env.example .env
 
 ```bash
 # From infrastructure directory
-docker-compose up -d postgres rabbitmq localstack flyway
+docker compose up -d postgres rabbitmq localstack flyway
 ```
 
 1. Run the worker:
@@ -92,8 +92,9 @@ task test:coverage       # Run tests with coverage report
 task clean               # Clean build artifacts
 
 # Code quality
-task format              # Format code with gofmt
-task tidy                # Tidy and verify go.mod
+task format              # Format code with golangci-lint fmt
+task tidy                # Tidy go.mod
+task verify              # Verify downloaded dependencies
 task lint                # Run golangci-lint
 task vet                 # Run go vet
 
@@ -103,12 +104,14 @@ task security:vuln       # Check for vulnerabilities
 
 # Docker
 task docker:build        # Build Docker image
-task docker:run          # Run service with docker-compose
-task docker:stop         # Stop container
+task docker:run          # Run service with Docker Compose
+task docker:stop         # Stop the Docker Compose stack
 task docker:logs         # View container logs
 
 # CI/CD
-task ci:all              # Run all CI checks
+task ci:all              # Install tools, format, tidy, vet, then ci:checks
+task ci:checks           # Run the CI checks in parallel
+task ci:fix              # Auto-fix formatting, go.mod and Markdown
 ```
 
 Using Go directly:

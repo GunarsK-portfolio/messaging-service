@@ -2,14 +2,31 @@
   "$schema": "https://docs.renovatebot.com/renovate-schema.json",
   "extends": [
     "config:recommended",
-    ":dependencyDashboard",
     ":semanticCommits",
-    ":separateMajorReleases",
-    ":combinePatchMinorReleases",
-    ":label(go)"
+    ":label(go)",
+    "helpers:pinGitHubActionDigests",
+    "docker:pinDigests"
+  ],
+  "customManagers": [
+    {
+      "description": "Go tools dev:install-tools pins to go-ci.yml's versions",
+      "customType": "regex",
+      "managerFilePatterns": ["/^Taskfile\\.yml$/"],
+      "matchStrings": ["go install (?<depName>[^@\\s]+?)(?:/cmd/[^@\\s]+)?@(?<currentValue>v[^\\s]+)"],
+      "datasourceTemplate": "go"
+    },
+    {
+      "description": "markdownlint-cli2 npx pin, which no built-in manager reads",
+      "customType": "regex",
+      "managerFilePatterns": ["/^Taskfile\\.yml$/"],
+      "matchStrings": ["markdownlint-cli2@(?<currentValue>[^\\s]+)"],
+      "depNameTemplate": "markdownlint-cli2",
+      "datasourceTemplate": "npm"
+    }
   ],
   "timezone": "Europe/Riga",
   "schedule": ["every weekend"],
+  "minimumReleaseAge": "7 days",
   "packageRules": [
     {
       "matchManagers": ["gomod"],
@@ -41,6 +58,16 @@
       "groupName": "GitHub Actions",
       "automerge": true,
       "labels": ["ci"]
+    },
+    {
+      "description": "PostgreSQL stays on 18, the RDS version prod targets",
+      "matchPackageNames": ["postgres"],
+      "allowedVersions": "<19"
+    },
+    {
+      "description": "Our own workflows and portfolio-common skip the release-age wait",
+      "matchPackageNames": ["GunarsK-portfolio/workflows", "github.com/GunarsK-portfolio/portfolio-common"],
+      "minimumReleaseAge": null
     }
   ],
   "prHourlyLimit": 5,

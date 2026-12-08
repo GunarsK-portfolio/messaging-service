@@ -23,21 +23,13 @@ linters:
       - legacy
       - std-error-handling
     rules:
+      # The standalone gosec run skips test files too
       - linters:
-          - lll
-        path: (.+)\.go
-        text: comment
-    paths:
-      - third_party$
-      - builtin$
-      - examples$
+          - gosec
+        path: _test\.go
 formatters:
   enable:
     - gofmt
     - goimports
   exclusions:
     generated: lax
-    paths:
-      - third_party$
-      - builtin$
-      - examples$
