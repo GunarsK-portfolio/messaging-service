@@ -9,7 +9,7 @@ on:
 
 jobs:
   ci:
-    uses: GunarsK-portfolio/workflows/.github/workflows/go-ci.yml@f84106ee94e1e5959032ac66e617060d13475632 # main
+    uses: GunarsK-portfolio/workflows/.github/workflows/go-ci.yml@8f4eefe57b1e731b1ec1b01a34615439dca1b51c # main
     secrets:
       CODECOV_TOKEN: ${{ secrets.CODECOV_TOKEN }}
     permissions:
