@@ -10,34 +10,22 @@ services:
       - DB_USER=${DB_USER}
       - DB_PASSWORD=${DB_PASSWORD}
       - DB_NAME=${DB_NAME}
-      - DB_SSL_MODE=disable
-      - RABBITMQ_HOST=rabbitmq
-      - RABBITMQ_PORT=5672
-      - RABBITMQ_USER=${RABBITMQ_USER}
-      - RABBITMQ_PASSWORD=${RABBITMQ_PASSWORD}
-      - RABBITMQ_EXCHANGE=${RABBITMQ_EXCHANGE}
-      - RABBITMQ_QUEUE=${RABBITMQ_QUEUE}
-      - RABBITMQ_RETRY_DELAYS=${RABBITMQ_RETRY_DELAYS}
-      - RABBITMQ_RETRY_JITTER=${RABBITMQ_RETRY_JITTER:-0}
-      - RABBITMQ_HEARTBEAT=${RABBITMQ_HEARTBEAT:-10s}
-      - RABBITMQ_PUBLISHER_CONFIRMS=${RABBITMQ_PUBLISHER_CONFIRMS:-true}
-      - RABBITMQ_RECONNECT=${RABBITMQ_RECONNECT:-true}
-      - RABBITMQ_RECONNECT_MAX_ATTEMPTS=${RABBITMQ_RECONNECT_MAX_ATTEMPTS:-10}
-      - RABBITMQ_RECONNECT_INITIAL_DELAY=${RABBITMQ_RECONNECT_INITIAL_DELAY:-1s}
-      - RABBITMQ_RECONNECT_MAX_DELAY=${RABBITMQ_RECONNECT_MAX_DELAY:-30s}
-      - RABBITMQ_PREFETCH_COUNT=${RABBITMQ_PREFETCH_COUNT:-1}
-      - RABBITMQ_CONSUMER_TAG=${RABBITMQ_CONSUMER_TAG:-messaging-service}
-      - RABBITMQ_CONSUMER_CONCURRENCY=${RABBITMQ_CONSUMER_CONCURRENCY:-1}
+      - DB_SSLMODE=disable
+      - SQS_QUEUE_URL=http://localstack:4566/000000000000/emails
+      - SQS_DLQ_URL=http://localstack:4566/000000000000/emails_dlq
+      - SQS_REGION=${AWS_REGION}
+      - SQS_ENDPOINT=http://localstack:4566
+      - SQS_RETRY_DELAYS=${SQS_RETRY_DELAYS}
+      - SQS_VISIBILITY_TIMEOUT=${SQS_VISIBILITY_TIMEOUT}
+      - EMAIL_SEND_TIMEOUT=${EMAIL_SEND_TIMEOUT}
       - MAX_CONCURRENT_EMAILS=${MAX_CONCURRENT_EMAILS:-5}
-      - AWS_REGION=${AWS_REGION:-eu-north-1}
-      - SES_ENDPOINT=${SES_ENDPOINT}
+      - AWS_REGION=${AWS_REGION}
+      - SES_ENDPOINT=http://localstack:4566
       - AWS_ACCESS_KEY_ID=${AWS_ACCESS_KEY_ID}
       - AWS_SECRET_ACCESS_KEY=${AWS_SECRET_ACCESS_KEY}
       - SES_SENDER_EMAIL=${SES_SENDER_EMAIL}
     depends_on:
       postgres:
-        condition: service_healthy
-      rabbitmq:
         condition: service_healthy
       localstack:
         condition: service_healthy
@@ -58,41 +46,32 @@ services:
       timeout: 5s
       retries: 5
 
-  rabbitmq:
-    image: rabbitmq:4.3-management-alpine
-    environment:
-      RABBITMQ_DEFAULT_USER: ${RABBITMQ_USER}
-      RABBITMQ_DEFAULT_PASS: ${RABBITMQ_PASSWORD}
-    ports:
-      - "5672:5672"
-      - "15672:15672"
-    volumes:
-      - rabbitmq_data:/var/lib/rabbitmq
-    healthcheck:
-      test: ["CMD", "rabbitmq-diagnostics", "-q", "ping"]
-      interval: 30s
-      timeout: 10s
-      retries: 5
-      start_period: 30s
-
-  # LocalStack (AWS SES emulation for local development)
+  # LocalStack (AWS SES and SQS emulation for local development)
   localstack:
     image: localstack/localstack:4.14@sha256:3ebc37595918b8accb852f8048fef2aff047d465167edd655528065b07bc364a
     container_name: localstack
     restart: unless-stopped
     environment:
-      SERVICES: ses
+      SERVICES: ses,sqs
       DEBUG: 0
-      AWS_DEFAULT_REGION: ${AWS_REGION:-eu-north-1}
+      AWS_DEFAULT_REGION: ${AWS_REGION}
     ports:
       - "127.0.0.1:4566:4566"
     volumes:
       - localstack_data:/var/lib/localstack
+      - ./docker/localstack:/etc/localstack/init/ready.d:ro
     healthcheck:
-      test: ["CMD", "curl", "-f", "http://localhost:4566/_localstack/health"]
+      # Healthy only once the init scripts have all succeeded, so the worker starts after its queues exist
+      test:
+        - CMD-SHELL
+        - >-
+          r=$$(curl -sf http://localhost:4566/_localstack/init/ready) &&
+          echo "$$r" | grep -q '"completed": true' && ! echo "$$r" | grep -q ERROR
       interval: 10s
       timeout: 5s
       retries: 5
+      start_period: 30s
+      start_interval: 2s
     deploy:
       resources:
         limits:
@@ -102,5 +81,4 @@ services:
 
 volumes:
   postgres_data:
-  rabbitmq_data:
   localstack_data:

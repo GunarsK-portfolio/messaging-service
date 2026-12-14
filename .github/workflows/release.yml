@@ -1,0 +1,16 @@
+name: Release
+
+on:
+  push:
+    tags: ['v*']
+
+permissions:
+  contents: read
+
+jobs:
+  release:
+    uses: GunarsK-portfolio/workflows/.github/workflows/release.yml@d4ae426460490b67569a054b364c495af076734a # main
+    permissions:
+      contents: read
+      packages: write
+      actions: read

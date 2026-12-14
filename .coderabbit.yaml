@@ -20,4 +20,4 @@ reviews:
       enabled: true
 chat:
   auto_reply: true
-tone_instructions: "Focus on Go best practices, RabbitMQ consumer patterns, AWS SDK usage, error handling, security (OWASP Top 10), and retry logic. Flag security issues with HIGH priority."
+tone_instructions: "Focus on Go best practices, SQS consumer patterns, AWS SDK usage, error handling, security (OWASP Top 10), and retry logic. Flag security issues with HIGH priority."

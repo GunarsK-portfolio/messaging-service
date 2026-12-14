@@ -65,6 +65,11 @@
       "allowedVersions": "<19"
     },
     {
+      "description": "LocalStack stays on 4.14: later images need an account auth token",
+      "matchPackageNames": ["localstack/localstack"],
+      "enabled": false
+    },
+    {
       "description": "Our own workflows and portfolio-common skip the release-age wait",
       "matchPackageNames": ["GunarsK-portfolio/workflows", "github.com/GunarsK-portfolio/portfolio-common"],
       "minimumReleaseAge": null

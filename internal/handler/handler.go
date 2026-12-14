@@ -3,16 +3,15 @@ package handler
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"log/slog"
-	"regexp"
 	"sync"
 	"time"
 
 	"github.com/GunarsK-portfolio/portfolio-common/logger"
 	"github.com/GunarsK-portfolio/portfolio-common/models"
 	"github.com/GunarsK-portfolio/portfolio-common/queue"
-	amqp "github.com/rabbitmq/amqp091-go"
 
 	"github.com/GunarsK-portfolio/messaging-service/internal/email"
 	"github.com/GunarsK-portfolio/messaging-service/internal/repository"
@@ -27,12 +26,19 @@ type Handler struct {
 	emailClient         email.Client
 	logger              *slog.Logger
 	maxConcurrentEmails int
+	maxRetries          int
+	sendTimeout         time.Duration
+	sendWindow          time.Duration
 }
 
-// New creates a new message handler. maxConcurrentEmails limits parallel
-// email sending to avoid overwhelming SES; values <= 0 fall back to the
-// default of 5.
-func New(repo repository.Repository, emailClient email.Client, logger *slog.Logger, maxConcurrentEmails int) *Handler {
+// New creates a message handler; maxConcurrentEmails <= 0 falls back to defaultMaxConcurrentEmails.
+func New(
+	repo repository.Repository,
+	emailClient email.Client,
+	logger *slog.Logger,
+	maxConcurrentEmails, maxRetries int,
+	sendTimeout, visibilityTimeout time.Duration,
+) *Handler {
 	if maxConcurrentEmails <= 0 {
 		maxConcurrentEmails = defaultMaxConcurrentEmails
 	}
@@ -41,11 +47,14 @@ func New(repo repository.Repository, emailClient email.Client, logger *slog.Logg
 		emailClient:         emailClient,
 		logger:              logger,
 		maxConcurrentEmails: maxConcurrentEmails,
+		maxRetries:          maxRetries,
+		sendTimeout:         sendTimeout,
+		sendWindow:          visibilityTimeout - sendTimeout,
 	}
 }
 
 // Process handles a single email delivery from the queue
-func (h *Handler) Process(ctx context.Context, delivery amqp.Delivery) error {
+func (h *Handler) Process(ctx context.Context, delivery queue.Delivery) error {
 	log := logger.FromContext(ctx, h.logger)
 
 	var event models.EmailEvent
@@ -58,9 +67,14 @@ func (h *Handler) Process(ctx context.Context, delivery amqp.Delivery) error {
 	log = log.With("emailId", event.EmailID)
 	log.Info("Processing email")
 
+	// The sends end one send timeout before the message turns visible again, leaving that for the status writes and the settle.
+	ctx, cancel := context.WithTimeout(ctx, h.sendWindow)
+	defer cancel()
+
 	msg, err := h.repo.GetEmailByID(ctx, event.EmailID)
 	if err != nil {
 		log.Error("Failed to get email", "error", err)
+		// The row is not marked, so no attempt is spent and the consumer backs off by receive count.
 		return fmt.Errorf("get email %d: %w", event.EmailID, err)
 	}
 
@@ -86,11 +100,7 @@ func (h *Handler) processContactForm(ctx context.Context, log *slog.Logger, msg 
 
 	if len(recipients) == 0 {
 		log.Warn("No active recipients configured")
-		errMsg := "no active recipients configured"
-		if err := h.repo.UpdateEmailStatus(ctx, msg.ID, models.EmailStatusFailed, &errMsg); err != nil {
-			log.Error("Failed to update email status to failed", "error", err)
-		}
-		return fmt.Errorf("no active recipients")
+		return h.fail(ctx, log, msg, errors.New("no active recipients configured"))
 	}
 
 	subject := fmt.Sprintf("Contact Form: %s", msg.Subject)
@@ -135,43 +145,26 @@ func (h *Handler) processContactForm(ctx context.Context, log *slog.Logger, msg 
 	}
 
 	if successCount > 0 {
-		if err := h.repo.UpdateEmailStatus(ctx, msg.ID, models.EmailStatusSent, nil); err != nil {
-			log.Error("Failed to update email status to sent", "error", err)
-		}
+		h.markSent(ctx, log, msg)
 		log.Info("Email sent successfully", "successCount", successCount, "totalRecipients", len(recipients))
 		return nil
 	}
 
-	errMsg := lastErr.Error()
-	if err := h.repo.UpdateEmailStatus(ctx, msg.ID, models.EmailStatusFailed, &errMsg); err != nil {
-		log.Error("Failed to update email status to failed", "error", err)
-	}
-	return fmt.Errorf("all recipients failed: %w", lastErr)
+	return h.fail(ctx, log, msg, lastErr)
 }
 
 // processDirectEmail sends to the recipient_email on the email record (auth emails, etc.)
 func (h *Handler) processDirectEmail(ctx context.Context, log *slog.Logger, msg *models.Email) error {
 	if msg.RecipientEmail == nil || *msg.RecipientEmail == "" {
-		errMsg := "no recipient_email set for direct email"
-		if err := h.repo.UpdateEmailStatus(ctx, msg.ID, models.EmailStatusFailed, &errMsg); err != nil {
-			log.Error("Failed to update email status to failed", "error", err)
-		}
-		return fmt.Errorf("no recipient_email for email %d", msg.ID)
+		return h.fail(ctx, log, msg, errors.New("no recipient_email set for direct email"))
 	}
 
 	to := *msg.RecipientEmail
-	err := h.sendAndRecord(ctx, log, msg, to, msg.Subject, msg.Message)
-	if err != nil {
-		errMsg := err.Error()
-		if updateErr := h.repo.UpdateEmailStatus(ctx, msg.ID, models.EmailStatusFailed, &errMsg); updateErr != nil {
-			log.Error("Failed to update email status to failed", "error", updateErr)
-		}
-		return fmt.Errorf("send to %s failed: %w", to, err)
+	if err := h.sendAndRecord(ctx, log, msg, to, msg.Subject, msg.Message); err != nil {
+		return h.fail(ctx, log, msg, err)
 	}
 
-	if err := h.repo.UpdateEmailStatus(ctx, msg.ID, models.EmailStatusSent, nil); err != nil {
-		log.Error("Failed to update email status to sent", "error", err)
-	}
+	h.markSent(ctx, log, msg)
 	log.Info("Email sent successfully", "recipient", to)
 	return nil
 }
@@ -181,11 +174,12 @@ func (h *Handler) sendAndRecord(ctx context.Context, log *slog.Logger, msg *mode
 	attempt := &models.DeliveryAttempt{
 		MessageID:      msg.ID,
 		RecipientEmail: to,
-		Status:         models.DeliveryStatusPending,
 		AttemptedAt:    time.Now().UTC(),
 	}
 
-	err := h.emailClient.SendEmail(ctx, to, subject, body)
+	sendCtx, cancelSend := context.WithTimeout(ctx, h.sendTimeout)
+	err := h.emailClient.SendEmail(sendCtx, to, subject, body)
+	cancelSend()
 	if err != nil {
 		attempt.Status = models.DeliveryStatusFailed
 		errMsg := err.Error()
@@ -194,18 +188,51 @@ func (h *Handler) sendAndRecord(ctx context.Context, log *slog.Logger, msg *mode
 		attempt.Status = models.DeliveryStatusSuccess
 	}
 
-	if recordErr := h.repo.CreateDeliveryAttempt(ctx, attempt); recordErr != nil {
+	writeCtx, cancelWrite := h.detached(ctx)
+	defer cancelWrite()
+	if recordErr := h.repo.CreateDeliveryAttempt(writeCtx, attempt); recordErr != nil {
 		log.Error("Failed to record delivery attempt", "recipient", to, "error", recordErr)
 	}
 
 	return err
 }
 
-var htmlTagRegex = regexp.MustCompile(`<[^>]*>`)
+// markSent records the delivery on the email row.
+func (h *Handler) markSent(ctx context.Context, log *slog.Logger, msg *models.Email) {
+	writeCtx, cancel := h.detached(ctx)
+	defer cancel()
+	if err := h.repo.UpdateEmailStatus(writeCtx, msg.ID, models.EmailStatusSent, nil); err != nil {
+		log.Error("Failed to update email status to sent", "error", err)
+	}
+}
 
-// stripHTML removes HTML tags for plain-text fallback
-func stripHTML(html string) string {
-	return htmlTagRegex.ReplaceAllString(html, "")
+// fail marks the row failed, which spends attempt Attempts+1: within the ladder it retries, past it it goes to the DLQ.
+func (h *Handler) fail(ctx context.Context, log *slog.Logger, msg *models.Email, err error) error {
+	// A shutdown leaves the row unmarked, so the consumer's hand-back spends no attempt.
+	if errors.Is(ctx.Err(), context.Canceled) {
+		return err
+	}
+
+	writeCtx, cancel := h.detached(ctx)
+	defer cancel()
+
+	errMsg := err.Error()
+	if updateErr := h.repo.UpdateEmailStatus(writeCtx, msg.ID, models.EmailStatusFailed, &errMsg); updateErr != nil {
+		log.Error("Failed to update email status to failed", "error", updateErr)
+		// An unmarked row spent no attempt, so the consumer backs off by receive count.
+		return errors.Join(err, updateErr)
+	}
+
+	attempt := msg.Attempts + 1
+	if attempt > h.maxRetries {
+		return queue.Permanent(err)
+	}
+	return queue.WithAttempt(attempt, err)
+}
+
+// detached keeps ctx's values without its deadline or cancellation, bounded by one send timeout, so the outcome is still written.
+func (h *Handler) detached(ctx context.Context) (context.Context, context.CancelFunc) {
+	return context.WithTimeout(context.WithoutCancel(ctx), h.sendTimeout)
 }
 
 // formatContactFormBody creates the email body from a contact form submission

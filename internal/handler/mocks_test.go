@@ -2,6 +2,7 @@ package handler
 
 import (
 	"context"
+	"encoding/json"
 	"io"
 	"log/slog"
 	"time"
@@ -9,6 +10,7 @@ import (
 	"github.com/GunarsK-portfolio/messaging-service/internal/email"
 	"github.com/GunarsK-portfolio/messaging-service/internal/repository"
 	"github.com/GunarsK-portfolio/portfolio-common/models"
+	"github.com/GunarsK-portfolio/portfolio-common/queue"
 )
 
 // =============================================================================
@@ -75,14 +77,26 @@ var _ email.Client = (*mockEmailClient)(nil)
 // Test Helpers
 // =============================================================================
 
+// Handler settings the tests share, as the local .env.example sets them.
+const (
+	testMaxRetries        = 5
+	testSendTimeout       = 30 * time.Second
+	testVisibilityTimeout = 90 * time.Second
+)
+
 func createTestLogger() *slog.Logger {
 	return slog.New(slog.NewTextHandler(io.Discard, &slog.HandlerOptions{Level: slog.LevelError}))
 }
 
-// newTestHandler builds a Handler with the default concurrency limit used
-// throughout the tests.
+// newTestHandler builds a Handler with the settings the tests share.
 func newTestHandler(repo repository.Repository, emailClient email.Client) *Handler {
-	return New(repo, emailClient, createTestLogger(), 5)
+	return New(repo, emailClient, createTestLogger(), 5, testMaxRetries, testSendTimeout, testVisibilityTimeout)
+}
+
+// deliveryFor builds the queue delivery of an EmailEvent for the email row id.
+func deliveryFor(id int64) queue.Delivery {
+	body, _ := json.Marshal(models.EmailEvent{EmailID: id})
+	return queue.Delivery{Body: body}
 }
 
 func strPtr(s string) *string {
