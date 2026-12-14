@@ -1,6 +1,10 @@
 package config
 
 import (
+	"fmt"
+
+	"github.com/go-playground/validator/v10"
+
 	common "github.com/GunarsK-portfolio/portfolio-common/config"
 )
 
@@ -20,18 +24,27 @@ type SESConfig struct {
 	SenderEmail string `validate:"required,email"`
 }
 
-// NewSESConfig creates a new SESConfig from environment variables
+// NewSESConfig loads SESConfig from environment variables, panicking when invalid.
 func NewSESConfig() SESConfig {
-	return SESConfig{
-		Region:      common.GetEnv("AWS_REGION", "eu-north-1"),
+	cfg := SESConfig{
+		Region:      common.GetEnvRequired("AWS_REGION"),
 		Endpoint:    common.GetEnv("SES_ENDPOINT", ""),
 		AccessKey:   common.GetEnv("AWS_ACCESS_KEY_ID", ""),
 		SecretKey:   common.GetEnv("AWS_SECRET_ACCESS_KEY", ""),
 		SenderEmail: common.GetEnvRequired("SES_SENDER_EMAIL"),
 	}
-}
 
-// IsLocalStack returns true if using LocalStack endpoint
-func (c SESConfig) IsLocalStack() bool {
-	return c.Endpoint != ""
+	if err := validator.New().Struct(cfg); err != nil {
+		panic(fmt.Sprintf("Invalid SES configuration: %v", err))
+	}
+
+	hasAccessKey := cfg.AccessKey != ""
+	if hasAccessKey != (cfg.SecretKey != "") {
+		panic("AWS_ACCESS_KEY_ID and AWS_SECRET_ACCESS_KEY must both be provided or both be empty")
+	}
+	if cfg.Endpoint != "" && !hasAccessKey {
+		panic("AWS_ACCESS_KEY_ID and AWS_SECRET_ACCESS_KEY are required when using SES_ENDPOINT (LocalStack)")
+	}
+
+	return cfg
 }

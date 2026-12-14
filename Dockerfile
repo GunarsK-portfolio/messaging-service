@@ -36,12 +36,9 @@ RUN chown -R app:app /app
 # Switch to non-root user
 USER app
 
-# No EXPOSE - worker has no HTTP server
-
-# Basic healthcheck - verify process is running
-# For queue workers, actual health is monitored via RabbitMQ connection and logs
+# Liveness check
 HEALTHCHECK --interval=30s --timeout=3s --start-period=5s --retries=3 \
-    CMD pgrep -x worker || exit 1
+    CMD wget --no-verbose --tries=1 --spider "http://localhost:${PORT:-8080}/livez" || exit 1
 
 # Run the binary
 CMD ["./worker"]

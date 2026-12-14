@@ -5,22 +5,22 @@
 [![codecov](https://codecov.io/gh/GunarsK-portfolio/messaging-service/graph/badge.svg)](https://codecov.io/gh/GunarsK-portfolio/messaging-service)
 [![CodeRabbit](https://img.shields.io/coderabbit/prs/github/GunarsK-portfolio/messaging-service?label=CodeRabbit&color=2ea44f)](https://coderabbit.ai)
 
-Background worker that consumes contact form messages from RabbitMQ and sends
-email notifications via AWS SES.
+Background worker that consumes email events from SQS and sends the emails
+via AWS SES.
 
 ## Features
 
-- Consumes `ContactMessageEvent` from `contact_messages` queue
+- Consumes `EmailEvent` from the `emails` queue
 - Fetches message details and active recipients from PostgreSQL
 - Sends emails via SES (LocalStack locally, AWS SES in production)
 - Tracks delivery attempts for idempotency
-- Retry with exponential backoff (1m, 5m, 30m, 2h, 12h)
+- Retry ladder applied as a per-failure visibility timeout (1m, 5m, 30m, 2h, 11h)
 - Graceful shutdown handling
 
 ## Tech Stack
 
 - **Language**: Go 1.27.5
-- **Queue**: RabbitMQ
+- **Queue**: AWS SQS (LocalStack for local dev)
 - **Database**: PostgreSQL (GORM)
 - **Email**: AWS SES (LocalStack for local dev)
 
@@ -29,8 +29,7 @@ email notifications via AWS SES.
 - Go 1.27.5+
 - Node.js 22+ and npm 11.10+
 - PostgreSQL (or use Docker Compose)
-- RabbitMQ (or use Docker Compose)
-- LocalStack (for local SES testing)
+- LocalStack (for local SES and SQS)
 
 ## Project Structure
 
@@ -42,7 +41,8 @@ messaging-service/
     ├── config/           # Configuration
     ├── email/            # SES email client
     ├── handler/          # Message handler
-    └── repository/       # Data access layer
+    ├── repository/       # Data access layer
+    └── routes/           # Health routes
 ```
 
 ## Quick Start
@@ -56,18 +56,18 @@ docker compose up -d messaging-service
 
 ### Local Development
 
-1. Copy and configure environment file:
+1. Create `.env` from `.env.example` with the shared credentials:
 
 ```bash
-cp .env.example .env
-# Edit .env with your local settings (DB credentials, RabbitMQ, etc.)
+# From infrastructure directory
+task env:sync
 ```
 
 1. Start infrastructure (if not running):
 
 ```bash
 # From infrastructure directory
-docker compose up -d postgres rabbitmq localstack flyway
+docker compose up -d postgres localstack flyway
 ```
 
 1. Run the worker:
@@ -128,35 +128,44 @@ See [.env.example](.env.example) for all available configuration options.
 
 ### AWS Credentials
 
-- **Local development**: Set `SES_ENDPOINT` to LocalStack URL and provide
-  `AWS_ACCESS_KEY_ID`/`AWS_SECRET_ACCESS_KEY` (any value works with LocalStack)
+- **Local development**: Set `SES_ENDPOINT` and `SQS_ENDPOINT` to the LocalStack
+  URL and provide `AWS_ACCESS_KEY_ID`/`AWS_SECRET_ACCESS_KEY` (any value works
+  with LocalStack)
 - **Production**: Leave `AWS_ACCESS_KEY_ID` and `AWS_SECRET_ACCESS_KEY` empty.
   The SDK will automatically use IAM role credentials (EC2 instance profile,
   ECS task role, or IRSA for EKS)
 
 ## Message Flow
 
-1. `messaging-api` publishes `ContactMessageEvent` to RabbitMQ
-2. Worker consumes event from `contact_messages` queue
-3. Fetches contact message details from PostgreSQL
-4. Retrieves active recipients
-5. Sends email to each recipient via SES
-6. Records delivery attempt for idempotency
-7. Updates message status (sent/failed)
+1. `auth-service` and `messaging-api` publish an `EmailEvent` to SQS
+2. Worker consumes the event from the `emails` queue
+3. Loads the email row from PostgreSQL
+4. Sends a contact form to every active recipient, any other email to its
+   `recipient_email`, via SES
+5. Records each delivery attempt
+6. Updates the email status (sent/failed)
 
-On failure, message is retried with exponential backoff (configurable via
-`RABBITMQ_RETRY_DELAYS`). After exhausting all retries, the message is moved to
-a dead-letter queue for manual inspection. Permanent failures (e.g. malformed
-message payloads) skip the retry ladder and go straight to the dead-letter
-queue. The DLQ depth is reported on the `/health` endpoint.
+On failure the message is hidden for the next `SQS_RETRY_DELAYS` step, indexed
+by the email row's `attempts` rather than the SQS receive count. Once the row
+has failed one time more than the ladder has steps, the message moves to the
+dead-letter queue for manual inspection. Permanent failures (e.g. malformed
+message payloads) skip the ladder and go straight to the dead-letter queue.
+
+Each SES send is bounded by `EMAIL_SEND_TIMEOUT`, and all sends of one message
+end `EMAIL_SEND_TIMEOUT` before `SQS_VISIBILITY_TIMEOUT` runs out, so the
+status writes land before the message turns visible again. The worker refuses
+to start unless `SQS_VISIBILITY_TIMEOUT` is at least twice `EMAIL_SEND_TIMEOUT`.
+
+`/health` reports PostgreSQL and the consumer; `/livez` answers without
+touching either.
 
 ## Integration
 
 This service works with:
 
-- **messaging-api**: Publishes contact message events
+- **auth-service** and **messaging-api**: Publish `EmailEvent`s
 - **PostgreSQL**: Stores messages, recipients, and delivery attempts
-- **RabbitMQ**: Message queue with retry support
+- **SQS**: Message queue with a per-failure retry ladder and DLQ
 - **AWS SES**: Email delivery (LocalStack for local development)
 
 ## License

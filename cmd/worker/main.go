@@ -36,14 +36,13 @@ func main() {
 	ctx, cancel := context.WithCancel(context.Background()) //nolint:gosec // G118: cancel is called in RunWithCleanup shutdown callback
 
 	// Database connection
-	//nolint:staticcheck // Embedded field name required due to ambiguous fields
 	db, err := commondb.Connect(commondb.PostgresConfig{
-		Host:     cfg.DatabaseConfig.Host,
-		Port:     strconv.Itoa(cfg.DatabaseConfig.Port),
-		User:     cfg.DatabaseConfig.User,
-		Password: cfg.DatabaseConfig.Password,
-		DBName:   cfg.DatabaseConfig.Name,
-		SSLMode:  cfg.DatabaseConfig.SSLMode,
+		Host:     cfg.Host,
+		Port:     strconv.Itoa(cfg.Port),
+		User:     cfg.User,
+		Password: cfg.Password,
+		DBName:   cfg.Name,
+		SSLMode:  cfg.SSLMode,
 		TimeZone: "UTC",
 	})
 	if err != nil {
@@ -52,21 +51,13 @@ func main() {
 	}
 	appLogger.Info("Database connection established")
 
-	// RabbitMQ publisher (needed for retry queue infrastructure)
-	publisher, err := queue.NewRabbitMQPublisher(cfg.RabbitMQConfig, queue.WithPublisherLogger(appLogger))
+	// SQS consumer
+	consumer, err := queue.NewSQSConsumer(ctx, cfg.SQSConfig, appLogger)
 	if err != nil {
-		appLogger.Error("Failed to connect to RabbitMQ publisher", "error", err)
+		appLogger.Error("Failed to create SQS consumer", "error", err)
 		os.Exit(1)
 	}
-	appLogger.Info("RabbitMQ publisher established")
-
-	// RabbitMQ consumer
-	consumer, err := queue.NewRabbitMQConsumer(cfg.RabbitMQConfig, publisher, appLogger)
-	if err != nil {
-		appLogger.Error("Failed to create RabbitMQ consumer", "error", err)
-		os.Exit(1)
-	}
-	appLogger.Info("RabbitMQ consumer established")
+	appLogger.Info("SQS consumer established")
 
 	// SES email client
 	emailClient, err := email.NewSESClient(ctx, email.Config{
@@ -84,19 +75,19 @@ func main() {
 
 	// Repository and handler
 	repo := repository.New(db)
-	msgHandler := handler.New(repo, emailClient, appLogger, cfg.MaxConcurrentEmails)
+	msgHandler := handler.New(repo, emailClient, appLogger,
+		cfg.MaxConcurrentEmails, len(cfg.RetryDelays), cfg.SendTimeout, cfg.VisibilityTimeout)
 
-	// Health checks (provider form stays accurate across reconnects)
+	// Health checks
 	healthAgg := health.NewAggregator(3 * time.Second)
 	healthAgg.Register(health.NewPostgresChecker(db))
-	healthAgg.Register(health.NewRabbitMQCheckerWithProvider(publisher.Connection))
-	healthAgg.Register(health.NewQueueDepthChecker(publisher.Connection, publisher.DLQName(), 0))
+	healthAgg.Register(health.NewConsumerChecker(consumer.ConsumptionError))
 
 	// Start consumer in background
 	go func() {
 		appLogger.Info("Starting message consumer",
-			"queue", cfg.Queue,
-			"maxRetries", publisher.MaxRetries(),
+			"queue", cfg.QueueURL,
+			"maxRetries", len(cfg.RetryDelays),
 		)
 
 		if err := consumer.Consume(ctx, msgHandler.Process); err != nil {
@@ -119,10 +110,7 @@ func main() {
 	if err := server.RunWithCleanup(router, serverCfg, appLogger, func() {
 		cancel()
 		if closeErr := consumer.Close(); closeErr != nil {
-			appLogger.Error("Failed to close RabbitMQ consumer", "error", closeErr)
-		}
-		if closeErr := publisher.Close(); closeErr != nil {
-			appLogger.Error("Failed to close RabbitMQ publisher", "error", closeErr)
+			appLogger.Error("Failed to close SQS consumer", "error", closeErr)
 		}
 		if closeErr := commondb.CloseDB(db); closeErr != nil {
 			appLogger.Error("Failed to close database", "error", closeErr)
