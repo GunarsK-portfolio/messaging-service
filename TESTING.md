@@ -33,7 +33,7 @@ go test -v -run TestProcess_RetryBudget ./internal/handler/
 
 ## Test Files
 
-**`internal/handler/`** - 25 tests
+**`internal/handler/`** - 26 tests
 
 | Category | Tests | Coverage |
 | -------- | ----- | -------- |
@@ -41,7 +41,7 @@ go test -v -run TestProcess_RetryBudget ./internal/handler/
 | Process Success | 4 | Contact form, single recipient, direct email, skip already sent |
 | Process Errors | 8 | Invalid JSON, not found, no recipients, failures |
 | Retry Budget | 3 | Attempt 5 retries, attempt 6 permanent, unmarked row, shutdown |
-| Deadlines | 2 | Send timeout and window, outcome written after the deadline |
+| Deadlines | 3 | Send timeout and window, outcome written after the deadline, one write deadline |
 | Delivery Attempts | 3 | Success/failure recording, continue on record error |
 | Email Content | 1 | Subject and body formatting |
 | Context | 1 | Context propagation to repository |
@@ -120,6 +120,7 @@ recipients := createTestRecipients()
 - A failed status write or a shutdown spends no attempt
 - Each send is bounded by the send timeout and the visibility window
 - The outcome is still written after the deadline lapses
+- Every outcome write of a message shares one deadline after the sends
 
 ### Edge Cases
 

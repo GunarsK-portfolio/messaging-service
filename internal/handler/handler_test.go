@@ -720,7 +720,7 @@ func TestProcess_RecordsOutcomeAfterDeadline(t *testing.T) {
 		},
 	}
 
-	handler := New(mockRepo, mockEmail, createTestLogger(), 5, testMaxRetries, 10*time.Millisecond, 20*time.Millisecond)
+	handler := New(mockRepo, mockEmail, createTestLogger(), 5, testMaxRetries, 100*time.Millisecond, 200*time.Millisecond)
 
 	if err := handler.Process(context.Background(), deliveryFor(2)); err == nil {
 		t.Fatal("Process() should fail when the send is cut short")
@@ -730,6 +730,60 @@ func TestProcess_RecordsOutcomeAfterDeadline(t *testing.T) {
 	}
 	if !updated || statusCtxErr != nil {
 		t.Errorf("status updated = %v, context error = %v, want a live context", updated, statusCtxErr)
+	}
+}
+
+func TestProcess_OutcomeWritesShareOneDeadline(t *testing.T) {
+	recipients := createTestRecipients()
+	var deadlines []time.Time
+	var mu sync.Mutex
+
+	record := func(ctx context.Context) {
+		deadline, ok := ctx.Deadline()
+		if !ok {
+			t.Error("expected the write context to carry a deadline")
+		}
+		mu.Lock()
+		deadlines = append(deadlines, deadline)
+		mu.Unlock()
+	}
+
+	mockRepo := &mockRepository{
+		getEmailByIDFunc: func(_ context.Context, _ int64) (*models.Email, error) {
+			return createTestContactFormEmail(), nil
+		},
+		getActiveRecipientsFunc: func(_ context.Context) ([]models.Recipient, error) {
+			return recipients, nil
+		},
+		createDeliveryAttemptFunc: func(ctx context.Context, _ *models.DeliveryAttempt) error {
+			record(ctx)
+			return nil
+		},
+		updateEmailStatusFunc: func(ctx context.Context, _ int64, _ string, _ *string) error {
+			record(ctx)
+			return nil
+		},
+	}
+
+	// One slot sends in waves, so a later wave must not start a fresh write budget.
+	handler := New(mockRepo, &mockEmailClient{}, createTestLogger(), 1, testMaxRetries, testSendTimeout, testVisibilityTimeout)
+
+	start := time.Now()
+	if err := handler.Process(context.Background(), deliveryFor(1)); err != nil {
+		t.Fatalf("Process() error = %v", err)
+	}
+
+	if len(deadlines) != len(recipients)+1 {
+		t.Fatalf("expected %d outcome writes, got %d", len(recipients)+1, len(deadlines))
+	}
+	for _, deadline := range deadlines[1:] {
+		if !deadline.Equal(deadlines[0]) {
+			t.Errorf("write deadline %v differs from %v", deadline, deadlines[0])
+		}
+	}
+	want := testVisibilityTimeout - testSendTimeout/2
+	if got := deadlines[0].Sub(start); got < want || got > want+time.Second {
+		t.Errorf("write deadline %v after start, want %v", got, want)
 	}
 }
 

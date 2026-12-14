@@ -8,7 +8,7 @@ import (
 
 // Setup configures all routes for the worker service
 func Setup(router *gin.Engine, healthAgg *health.Aggregator) {
-	// Health check (required for App Runner)
+	// Health and liveness checks
 	router.GET("/health", healthAgg.Handler())
 	router.GET(health.LivenessPath, health.LivenessHandler())
 }

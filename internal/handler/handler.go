@@ -230,9 +230,10 @@ func (h *Handler) fail(ctx context.Context, log *slog.Logger, msg *models.Email,
 	return queue.WithAttempt(attempt, err)
 }
 
-// detached keeps ctx's values without its deadline or cancellation, bounded by one send timeout, so the outcome is still written.
+// detached keeps ctx's values without its cancellation; every outcome write shares one deadline half a send timeout past the sends, leaving the rest for the settle.
 func (h *Handler) detached(ctx context.Context) (context.Context, context.CancelFunc) {
-	return context.WithTimeout(context.WithoutCancel(ctx), h.sendTimeout)
+	sendDeadline, _ := ctx.Deadline()
+	return context.WithDeadline(context.WithoutCancel(ctx), sendDeadline.Add(h.sendTimeout/2))
 }
 
 // formatContactFormBody creates the email body from a contact form submission
