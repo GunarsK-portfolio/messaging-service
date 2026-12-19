@@ -3,11 +3,11 @@ module github.com/GunarsK-portfolio/messaging-service
 go 1.27.5
 
 require (
-	github.com/GunarsK-portfolio/portfolio-common v0.56.0
+	github.com/GunarsK-portfolio/portfolio-common v0.57.0
 	github.com/aws/aws-sdk-go-v2 v1.49.1
 	github.com/aws/aws-sdk-go-v2/config v1.33.30
 	github.com/aws/aws-sdk-go-v2/credentials v1.21.11
-	github.com/aws/aws-sdk-go-v2/service/ses v1.43.4
+	github.com/aws/aws-sdk-go-v2/service/ses v1.44.0
 	github.com/gin-gonic/gin v1.12.0
 	github.com/go-playground/validator/v10 v10.30.6
 	gorm.io/gorm v1.31.2
