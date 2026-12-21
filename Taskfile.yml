@@ -48,7 +48,7 @@ tasks:
     desc: Install the CI tools at the versions the shared go-ci.yml pins
     cmds:
       - go install github.com/golangci/golangci-lint/v2/cmd/golangci-lint@v2.15.0
-      - go install golang.org/x/vuln/cmd/govulncheck@v1.10.0
+      - go install golang.org/x/vuln/cmd/govulncheck@v1.11.0
       - go install github.com/securego/gosec/v2/cmd/gosec@v2.30.0
       - go install github.com/gordonklaus/ineffassign@v0.2.0
       - echo "All development tools installed successfully!"
